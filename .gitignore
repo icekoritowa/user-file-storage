@@ -11,3 +11,5 @@ htmlcov/
 data/catalog.json
 .venv-web/
 db.sqlite3
+
+media/

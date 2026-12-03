@@ -1,7 +1,7 @@
 from datetime import date
 
 from django.db.models import (
-    Avg, BigIntegerField, Count, F, Max, Min, OuterRef, Subquery, Sum,
+    Avg, BigIntegerField, Count, F, Max, Min, OuterRef, Q, Subquery, Sum,
 )
 from django.db.models.functions import Coalesce
 from django.shortcuts import render
@@ -35,13 +35,15 @@ def statistics(request):
         }, status=400)
     q = request.GET.get("q", "")
     offset = values["offset"]
-    used = File.objects.filter(folder__owner_id=OuterRef("owner_id")).order_by(
+    used = File.objects.filter(
+        archived=False, folder__owner_id=OuterRef("owner_id"),
+    ).order_by(
     ).values("folder__owner_id").annotate(total=Sum("size")).values("total")
     free = Folder.objects.annotate(free=F("owner__quota") - Coalesce(
         Subquery(used, output_field=BigIntegerField()), 0,
         output_field=BigIntegerField(),
     )).filter(free__gte=values["size"]).order_by("-free", "pk")
-    totals = File.objects.aggregate(
+    totals = File.objects.filter(archived=False).aggregate(
         count=Count("id"), total=Sum("size", default=0), minimum=Min("size"),
         maximum=Max("size"), average=Avg("size"),
     )
@@ -55,13 +57,16 @@ def statistics(request):
         section("Папки", Folder.objects.order_by("name").values(),
                 ["id", "name", "owner_id"]),
         section("Поиск файлов", File.objects.filter(
+            archived=False,
             name__icontains=q, size__lte=values["size"],
             uploaded_at__lte=values["date"],
         ).order_by("-size", "pk").values()[offset:offset + 20],
             ["name", "size", "uploaded_at"]),
         section("Права записи", Access.objects.filter(level="write").values(),
                 ["user_id", "folder_id"]),
-        section("Файлы и владельцы", File.objects.values(
+        section("Файлы и владельцы", File.objects.filter(
+            archived=False,
+        ).values(
             "name", "folder__name", "folder__owner__name",
         ), ["name", "folder__name", "folder__owner__name"]),
         section("Выданный доступ", Access.objects.values(
@@ -70,14 +75,18 @@ def statistics(request):
         section("Объём файлов", [totals], list(totals)),
         section("Квоты", [quotas], list(quotas)),
         section("Файлы по папкам", Folder.objects.annotate(
-            count=Count("files"), bytes=Sum("files__size", default=0),
+            count=Count("files", filter=Q(files__archived=False)),
+            bytes=Sum("files__size", filter=Q(files__archived=False),
+                      default=0),
         ).filter(count__gte=values["minimum"]).order_by(
             "-count", "pk",
         ).values("name", "count", "bytes"), ["name", "count", "bytes"]),
         section("Папки со свободным местом", free.values(
             "name", "owner__name", "free",
         ), ["name", "owner__name", "free"]),
-        section("Файлы по датам", File.objects.values("uploaded_at").annotate(
+        section("Файлы по датам", File.objects.filter(
+            archived=False,
+        ).values("uploaded_at").annotate(
             count=Count("id"), bytes=Sum("size"),
         ).order_by("-uploaded_at"), ["uploaded_at", "count", "bytes"]),
         section("Пользователи без email", User.objects.filter(

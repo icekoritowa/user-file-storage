@@ -44,7 +44,9 @@ class Command(BaseCommand):
             )
             database.executemany(
                 "INSERT INTO library_file "
-                "(id,name,folder_id,size,uploaded_at) VALUES (?,?,?,?,?)",
+                "(id,name,folder_id,size,uploaded_at,"
+                "archived,description,preview) "
+                "VALUES (?,?,?,?,?,0,'','')",
                 [(i, f"file-{i}", i % 20 + 1, i * 137 % 1000000,
                   f"2026-10-{i % 28 + 1:02d}") for i in range(1, 50001)],
             )

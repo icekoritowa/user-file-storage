@@ -206,3 +206,129 @@ def test_profile_keeps_application_data(web):
     assert result["rows"] == 50000
     assert all(query["same_results"] for query in result["queries"].values())
     assert [list(model.objects.values()) for model in models] == before
+
+
+@pytest.fixture
+def operator(web):
+    from django.contrib.auth import get_user_model
+    account = get_user_model().objects.create_user(
+        username="operator", password="test-password", is_staff=True,
+    )
+    web.force_login(account)
+    return web
+
+
+def test_form_crud_archive_restore(operator):
+    from datetime import date
+    from library.models import File, User
+    payload = {"name": "form.txt", "folder": 1, "size": 200,
+               "uploaded_at": date.today().isoformat(), "description": "Текст"}
+    response = operator.post("/files/new/", payload)
+    assert response.status_code == 302
+    file = File.objects.get(name="form.txt")
+    payload["name"] = "edited.txt"
+    assert operator.post(f"/files/{file.pk}/edit/", payload).status_code == 302
+    assert operator.get(f"/files/{file.pk}/archive/").status_code == 405
+    assert operator.post(f"/files/{file.pk}/archive/").status_code == 302
+    file.refresh_from_db()
+    assert file.archived
+    assert operator.get(f"/files/{file.pk}/").status_code == 404
+    assert "edited.txt" not in operator.get("/files/").content.decode()
+    assert "edited.txt" in operator.get("/trash/").content.decode()
+    User.objects.filter(pk=1).update(quota=13108224)
+    assert operator.post(f"/files/{file.pk}/restore/").status_code == 400
+    file.refresh_from_db()
+    assert file.archived
+    User.objects.filter(pk=1).update(quota=104857600)
+    assert operator.post(f"/files/{file.pk}/restore/").status_code == 302
+    file.refresh_from_db()
+    assert not file.archived
+
+
+@pytest.mark.parametrize("changes", [
+    {"size": -1}, {"size": 104857600}, {"uploaded_at": "2999-01-01"},
+    {"uploaded_at": "bad"}, {"folder": 9999}, {"name": "a/b"},
+    {"name": "practice1.pdf"},
+])
+def test_invalid_form_not_saved(operator, changes):
+    from library.models import File
+    payload = {"name": "invalid.txt", "folder": 1, "size": 1,
+               "uploaded_at": "2026-01-01"}
+    payload.update(changes)
+    before = list(File.objects.values())
+    response = operator.post("/files/new/", payload)
+    assert response.status_code == 200
+    assert "errorlist" in response.content.decode()
+    assert list(File.objects.values()) == before
+
+
+def test_edit_does_not_count_itself(operator):
+    from library.models import User
+    User.objects.filter(pk=1).update(quota=13108224)
+    payload = {"name": "practice1.pdf", "folder": 1, "size": 13107200,
+               "uploaded_at": "2026-01-01"}
+    assert operator.post("/files/1/edit/", payload).status_code == 302
+
+
+def test_operator_and_csrf_protection(web):
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+    assert web.get("/files/new/").status_code == 302
+    account = get_user_model().objects.create_user(username="reader")
+    web.force_login(account)
+    assert web.post("/files/new/", {}).status_code == 403
+    account.is_staff = True
+    account.save()
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(account)
+    assert client.post("/files/1/archive/").status_code == 403
+    client.get("/files/1/")
+    token = client.cookies["csrftoken"].value
+    assert client.post("/files/1/archive/", {
+        "csrfmiddlewaretoken": token,
+    }).status_code == 302
+
+
+def test_form_missing_objects(operator):
+    assert operator.get("/files/99999/edit/").status_code == 404
+    assert operator.post("/files/99999/archive/").status_code == 404
+    assert operator.post("/files/99999/restore/").status_code == 404
+
+
+def test_image_upload(operator, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from django.test import override_settings
+    from library.models import File
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, format="PNG")
+    payload = {"name": "image.txt", "folder": 1, "size": 1,
+               "uploaded_at": "2026-01-01"}
+    with override_settings(MEDIA_ROOT=tmp_path):
+        payload["preview"] = SimpleUploadedFile(
+            "preview.png", image.getvalue(),
+        )
+        assert operator.post("/files/new/", payload).status_code == 302
+        file = File.objects.get(name="image.txt")
+        response = operator.get(f"/files/{file.pk}/preview/")
+        assert response.status_code == 200
+        assert response["Content-Type"] == "image/png"
+        response.close()
+        assert file.preview.storage.exists(file.preview.name)
+        payload["name"] = "bad-image.txt"
+        payload["preview"] = SimpleUploadedFile("x.png", b"not an image")
+        assert operator.post("/files/new/", payload).status_code == 200
+        assert not File.objects.filter(name="bad-image.txt").exists()
+
+
+def test_user_folder_forms(operator):
+    from library.models import Folder, User
+    assert operator.post("/users/new/", {
+        "name": "forms-owner", "quota": 1000, "email": "",
+    }).status_code == 302
+    owner = User.objects.get(name="forms-owner")
+    assert operator.post("/folders/new/", {
+        "name": "forms-folder", "owner": owner.pk,
+    }).status_code == 302
+    assert Folder.objects.filter(owner=owner, name="forms-folder").exists()

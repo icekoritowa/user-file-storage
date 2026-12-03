@@ -52,6 +52,10 @@ class Folder(NamedEntity):
 
 
 class File(NamedEntity):
+    preview = models.ImageField(upload_to="previews/%Y/%m/", blank=True)
+    archived = models.BooleanField(default=False)
+    description = models.TextField(blank=True, max_length=2000)
+
     folder = models.ForeignKey(Folder, on_delete=models.PROTECT,
                                related_name="files")
     size = models.PositiveBigIntegerField(default=0)
@@ -71,9 +75,9 @@ class File(NamedEntity):
 
     def clean(self):
         super().clean()
-        if self.folder_id and self.size is not None:
+        if not self.archived and self.folder_id and self.size is not None:
             used = File.objects.filter(
-                folder__owner_id=self.folder.owner_id,
+                folder__owner_id=self.folder.owner_id, archived=False,
             ).exclude(pk=self.pk).aggregate(total=models.Sum("size"))["total"]
             if (used or 0) + self.size > self.folder.owner.quota:
                 raise ValidationError({"size": "Превышена квота владельца."})

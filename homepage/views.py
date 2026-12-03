@@ -10,7 +10,7 @@ def index(request):
     return render(request, "homepage/index.html", {
         "users_count": User.objects.count(),
         "folders_count": Folder.objects.count(),
-        "files_count": File.objects.count(),
+        "files_count": File.objects.filter(archived=False).count(),
         "accesses_count": Access.objects.count(),
     })
 

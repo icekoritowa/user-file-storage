@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Корзина{% endblock %}
+{% block content %}
+<h1>Корзина</h1>
+<p>Записи сохранены, но не занимают квоту. Имя остаётся закреплено за файлом.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% for file in files %}
+<p>{{ file.name }} — {{ file.folder.name }} — {{ file.size }} байт</p>
+<form method="post" action="{% url 'library:file_restore' file.id %}">
+    {% csrf_token %}<button type="submit">Восстановить</button>
+</form>
+{% empty %}<p>Корзина пуста.</p>{% endfor %}
+{% endblock %}

@@ -4,20 +4,10 @@
     <h1>Файлы</h1>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
     <form method="get">
-        <p><label>Поиск <input name="q" value="{{ filters.q }}"></label></p>
-        <p><label>ID папки <input type="number" name="folder" min="1" value="{{ filters.folder }}"></label></p>
-        <p><label>ID владельца <input type="number" name="owner" min="1" value="{{ filters.owner }}"></label></p>
-        <p><label>Размер до, байт <input type="number" name="size" min="0" value="{{ filters.size }}"></label></p>
-        <p><label>Дата до <input type="date" name="date" value="{{ filters.date }}"></label></p>
-        <p><label><input type="checkbox" name="nonempty" value="1" {% if filters.nonempty == '1' %}checked{% endif %}> Только непустые</label></p>
-        <p><label>Сортировка <select name="sort">
-            <option value="name" {% if filters.sort == 'name' %}selected{% endif %}>По имени</option>
-            <option value="size" {% if filters.sort == 'size' %}selected{% endif %}>По размеру</option>
-            <option value="date" {% if filters.sort == 'date' %}selected{% endif %}>По дате</option>
-            <option value="owner" {% if filters.sort == 'owner' %}selected{% endif %}>По владельцу</option>
-        </select></label></p>
+        {{ form.as_p }}
         <button type="submit">Найти</button>
     </form>
+    {% if user.is_staff %}<p><a href="{% url 'library:file_create' %}">Добавить файл</a> · <a href="{% url 'library:trash' %}">Корзина</a></p>{% endif %}
     <p>На странице: {{ files|length }}</p>
     {% include "library/includes/file_table.html" %}
     {% if page_obj %}

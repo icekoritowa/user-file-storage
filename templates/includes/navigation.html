@@ -4,4 +4,13 @@
     <a href="{% url 'library:files' %}">Файлы</a>
     <a href="{% url 'permissions:accesses' %}">Доступ</a>
     <a href="{% url 'statistics' %}">Поиск и статистика</a>
+    {% if user.is_staff %}
+    <a href="{% url 'library:user_create' %}">Добавить пользователя</a>
+    <a href="{% url 'library:folder_create' %}">Добавить папку</a>
+    <a href="{% url 'library:file_create' %}">Добавить файл</a>
+    <a href="{% url 'library:trash' %}">Корзина</a>
+    {% endif %}
+    {% if user.is_authenticated %}
+    <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">Выйти</button></form>
+    {% else %}<a href="{% url 'login' %}">Вход оператора</a>{% endif %}
 </nav>
