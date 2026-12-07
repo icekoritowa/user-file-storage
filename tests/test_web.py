@@ -332,3 +332,18 @@ def test_user_folder_forms(operator):
         "name": "forms-folder", "owner": owner.pk,
     }).status_code == 302
     assert Folder.objects.filter(owner=owner, name="forms-folder").exists()
+
+
+def test_cbv_shared_title_and_context(web, monkeypatch):
+    from library.views import FileListView
+    monkeypatch.setattr(FileListView, "title_page", "Мои файлы")
+    response = web.get("/files/")
+    assert "<title>Мои файлы" in response.content.decode()
+    assert "Активных файлов:" in response.content.decode()
+
+
+def test_cbv_empty_list_policy(web, monkeypatch):
+    from library.views import FileListView
+    assert web.get("/files/?q=missing-file-xyz").status_code == 200
+    monkeypatch.setattr(FileListView, "allow_empty", False)
+    assert web.get("/files/?q=missing-file-xyz").status_code == 404

@@ -2,17 +2,24 @@ from django.shortcuts import render
 
 from library.models import File, Folder, User
 from permissions.models import Access
-from .data import database_view
+from django.views.generic import TemplateView
+from storage_web.mixins import DataMixin
 
 
-@database_view
-def index(request):
-    return render(request, "homepage/index.html", {
-        "users_count": User.objects.count(),
-        "folders_count": Folder.objects.count(),
-        "files_count": File.objects.filter(archived=False).count(),
-        "accesses_count": Access.objects.count(),
-    })
+class HomeView(DataMixin, TemplateView):
+    template_name = "homepage/index.html"
+    title_page = "Главная"
+    http_method_names = ["get", "head"]
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(
+            users_count=User.objects.count(),
+            folders_count=Folder.objects.count(),
+            files_count=File.objects.filter(archived=False).count(),
+            accesses_count=Access.objects.count(),
+        )
+        return context
 
 
 def page_not_found(request, exception):

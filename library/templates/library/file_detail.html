@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ file.name }}{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 {% block content %}
     <h1>{{ file.name }}</h1>
     {% if file.description %}<p>{{ file.description|linebreaksbr }}</p>{% endif %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Файлы{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 {% block content %}
     <h1>Файлы</h1>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
@@ -8,6 +8,7 @@
         <button type="submit">Найти</button>
     </form>
     {% if user.is_staff %}<p><a href="{% url 'library:file_create' %}">Добавить файл</a> · <a href="{% url 'library:trash' %}">Корзина</a></p>{% endif %}
+    <p>Активных файлов: {{ active_count }}</p>
     <p>На странице: {{ files|length }}</p>
     {% include "library/includes/file_table.html" %}
     {% if page_obj %}

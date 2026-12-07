@@ -1,5 +1,10 @@
 from functools import wraps
 
+from django.utils.decorators import method_decorator
+from django.views.generic import CreateView, UpdateView
+
+from storage_web.mixins import DataMixin
+
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
@@ -26,29 +31,40 @@ def operator_only(view):
     return wrapped
 
 
-@operator_only
-@require_http_methods(["GET", "POST"])
-def file_edit(request, file_id=None):
-    instance = (get_object_or_404(File, pk=file_id, archived=False)
-                if file_id is not None else None)
-    form = FileForm(request.POST if request.method == "POST" else None,
-                    request.FILES if request.method == "POST" else None,
-                    instance=instance)
-    if request.method == "POST" and form.is_valid():
+class FileFormMixin(DataMixin):
+    model = File
+    form_class = FileForm
+    template_name = "library/edit.html"
+    pk_url_kwarg = "file_id"
+    http_method_names = ["get", "post"]
+
+    @method_decorator(operator_only)
+    def dispatch(self, request, *args, **kwargs):
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset(self):
+        return File.objects.filter(archived=False)
+
+    def form_valid(self, form):
         try:
             with transaction.atomic():
-                file = form.save(commit=False)
-                file.full_clean()
-                file.save()
-            return redirect("library:file_detail", file_id=file.pk)
+                self.object = form.save(commit=False)
+                self.object.full_clean()
+                self.object.save()
+            return redirect("library:file_detail", file_id=self.object.pk)
         except ValidationError as error:
             form.add_error(None, "; ".join(error.messages))
         except IntegrityError:
             form.add_error(None, "Запись уже существует. Проверьте имя.")
-    return render(request, "library/edit.html", {
-        "form": form,
-        "title": "Изменить файл" if instance else "Добавить файл",
-    })
+        return self.form_invalid(form)
+
+
+class FileCreateView(FileFormMixin, CreateView):
+    title_page = "Добавить файл"
+
+
+class FileUpdateView(FileFormMixin, UpdateView):
+    title_page = "Изменить файл"
 
 
 @operator_only
