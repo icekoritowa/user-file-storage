@@ -13,3 +13,5 @@ data/catalog.json
 db.sqlite3
 
 media/
+
+sent_emails/

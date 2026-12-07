@@ -7,6 +7,7 @@ from django.db.models.functions import Coalesce
 from django.shortcuts import render
 
 from homepage.data import database_view
+from library.edit_views import operator_only
 from library.models import File, Folder, User
 from permissions.models import Access
 
@@ -16,6 +17,7 @@ def section(title, rows, columns):
             "rows": [[row[c] for c in columns] for row in rows]}
 
 
+@operator_only
 @database_view
 def statistics(request):
     try:

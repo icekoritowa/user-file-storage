@@ -1,5 +1,6 @@
 from datetime import date
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
@@ -27,6 +28,10 @@ class NamedEntity(models.Model):
 
 
 class User(NamedEntity):
+    account = models.OneToOneField(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="storage_owner",
+    )
     quota = models.PositiveBigIntegerField(default=104857600)
     email = models.EmailField(null=True, blank=True)
 
@@ -63,6 +68,7 @@ class File(NamedEntity):
 
     class Meta(NamedEntity.Meta):
         abstract = False
+        permissions = [("archive_file", "Может архивировать любые файлы")]
         indexes = [
             models.Index(fields=["folder", "-uploaded_at", "id"],
                          name="file_folder_date_idx"),

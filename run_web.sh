@@ -21,5 +21,6 @@ if ! .venv-web/bin/python -c 'import django; import PIL; assert django.VERSION[:
 fi
 .venv-web/bin/python manage.py migrate --noinput
 .venv-web/bin/python manage.py import_legacy --if-empty
+.venv-web/bin/python manage.py setup_roles
 .venv-web/bin/python manage.py check
 exec .venv-web/bin/python manage.py runserver 127.0.0.1:8000 --insecure

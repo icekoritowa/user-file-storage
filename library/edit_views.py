@@ -1,6 +1,5 @@
 from functools import wraps
 
-from django.utils.decorators import method_decorator
 from django.views.generic import CreateView, UpdateView
 
 from storage_web.mixins import DataMixin
@@ -15,7 +14,8 @@ from django.views.decorators.http import (
 )
 
 from .forms import FileForm, FolderForm, UserForm
-from .models import File
+from .models import File, Folder
+from accounts.access import PrivateMixin, permitted, visible_files
 
 
 def operator_only(view):
@@ -31,19 +31,26 @@ def operator_only(view):
     return wrapped
 
 
-class FileFormMixin(DataMixin):
+class FileFormMixin(PrivateMixin, DataMixin):
     model = File
     form_class = FileForm
     template_name = "library/edit.html"
     pk_url_kwarg = "file_id"
     http_method_names = ["get", "post"]
 
-    @method_decorator(operator_only)
-    def dispatch(self, request, *args, **kwargs):
-        return super().dispatch(request, *args, **kwargs)
-
     def get_queryset(self):
-        return File.objects.filter(archived=False)
+        return visible_files(
+            self.request.user, File.objects.filter(archived=False),
+            "change_file",
+        )
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        folders = Folder.objects.all()
+        if not permitted(self.request.user, "change_file"):
+            folders = folders.filter(owner__account=self.request.user)
+        form.fields["folder"].queryset = folders
+        return form
 
     def form_valid(self, form):
         try:
@@ -67,14 +74,22 @@ class FileUpdateView(FileFormMixin, UpdateView):
     title_page = "Изменить файл"
 
 
-@operator_only
+@login_required
 @require_http_methods(["GET", "POST"])
 def create_record(request, kind):
+    if kind == "user" and not request.user.is_staff:
+        raise PermissionDenied
     form_class, title = {
         "user": (UserForm, "Добавить пользователя"),
         "folder": (FolderForm, "Добавить папку"),
     }[kind]
     form = form_class(request.POST if request.method == "POST" else None)
+    if kind == "folder" and not request.user.is_staff:
+        form.fields.pop("owner")
+        try:
+            form.instance.owner = request.user.storage_owner
+        except AttributeError:
+            raise PermissionDenied
     if request.method == "POST" and form.is_valid():
         try:
             with transaction.atomic():
@@ -85,19 +100,25 @@ def create_record(request, kind):
     return render(request, "library/edit.html", {"form": form, "title": title})
 
 
-@operator_only
+@login_required
 @require_POST
 def archive_file(request, file_id):
-    file = get_object_or_404(File, pk=file_id, archived=False)
+    file = get_object_or_404(
+        visible_files(request.user, File.objects.all(), "archive_file"),
+        pk=file_id, archived=False,
+    )
     file.archived = True
     file.save(update_fields=["archived"])
     return redirect("library:files")
 
 
-@operator_only
+@login_required
 @require_POST
 def restore_file(request, file_id):
-    file = get_object_or_404(File, pk=file_id, archived=True)
+    file = get_object_or_404(
+        visible_files(request.user, File.objects.all(), "archive_file"),
+        pk=file_id, archived=True,
+    )
     try:
         with transaction.atomic():
             file.archived = False
@@ -105,23 +126,32 @@ def restore_file(request, file_id):
             file.save(update_fields=["archived"])
     except ValidationError as error:
         return render(request, "library/trash.html", {
-            "files": File.objects.filter(archived=True),
+            "files": visible_files(
+                request.user, File.objects.filter(archived=True),
+                "archive_file",
+            ),
             "error": "; ".join(error.messages),
         }, status=400)
     return redirect("library:file_detail", file_id=file.pk)
 
 
-@operator_only
+@login_required
 @require_http_methods(["GET", "HEAD"])
 def trash(request):
     return render(request, "library/trash.html", {
-        "files": File.objects.filter(archived=True).select_related("folder"),
+        "files": visible_files(
+            request.user, File.objects.filter(archived=True), "archive_file",
+        ).select_related("folder"),
     })
 
 
+@login_required
 @require_safe
 def preview(request, file_id):
-    file = get_object_or_404(File, pk=file_id, archived=False)
+    file = get_object_or_404(
+        visible_files(request.user, File.objects.all(), "view_file"),
+        pk=file_id, archived=False,
+    )
     if not file.preview:
         raise Http404
     try:

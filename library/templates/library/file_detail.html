@@ -3,8 +3,10 @@
 {% block content %}
     <h1>{{ file.name }}</h1>
     {% if file.description %}<p>{{ file.description|linebreaksbr }}</p>{% endif %}
-    {% if user.is_staff %}
+    {% if can_edit %}
     <p><a href="{% url 'library:file_edit' file.id %}">Изменить</a></p>
+    {% endif %}
+    {% if can_archive %}
     <form method="post" action="{% url 'library:file_archive' file.id %}">
         {% csrf_token %}<button type="submit">В корзину</button>
     </form>

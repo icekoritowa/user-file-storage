@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>Мой профиль</h1>
+<p>Логин: {{ user.username }}</p><p>{{ user.get_full_name }}</p>
+<p>Email: {{ user.email }}</p>
+<a href="{% url 'accounts:profile_edit' %}">Изменить профиль</a>
+<a href="{% url 'password_change' %}">Сменить пароль</a>
+{% endblock %}

@@ -6,10 +6,13 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "local-pr5-development-key")
 DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.messages",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.staticfiles",
+    "accounts",
     "homepage.apps.HomepageConfig",
     "library.apps.LibraryConfig",
     "permissions.apps.PermissionsConfig",
@@ -18,6 +21,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -30,7 +34,9 @@ TEMPLATES = [
         "APP_DIRS": True,
         "OPTIONS": {"context_processors": [
             "django.contrib.auth.context_processors.auth",
+            "django.contrib.messages.context_processors.messages",
             "django.template.context_processors.request",
+            "accounts.access.navigation_context",
         ]},
     },
 ]
@@ -65,3 +71,12 @@ LOGOUT_REDIRECT_URL = "/files/"
 
 MEDIA_ROOT = os.environ.get("DJANGO_MEDIA_ROOT", str(BASE_DIR / "media"))
 MEDIA_URL = "/media/"
+
+EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
+EMAIL_FILE_PATH = BASE_DIR / "sent_emails"
+DEFAULT_FROM_EMAIL = "storage@localhost"
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation." + name}
+    for name in ["UserAttributeSimilarityValidator", "MinimumLengthValidator",
+                 "CommonPasswordValidator", "NumericPasswordValidator"]
+]

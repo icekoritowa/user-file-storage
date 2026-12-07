@@ -27,7 +27,13 @@ def web(orm_database):
     call_command("import_legacy", source=ROOT / "data/storage.sqlite",
                  stdout=StringIO())
     with override_settings(ALLOWED_HOSTS=["testserver"], DEBUG=False):
-        yield Client()
+        from django.contrib.auth import get_user_model
+        client = Client()
+        account = get_user_model().objects.create_user(
+            username="legacy-operator", is_staff=True,
+        )
+        client.force_login(account)
+        yield client
 
 
 @pytest.mark.parametrize("url", [
@@ -273,10 +279,11 @@ def test_edit_does_not_count_itself(operator):
 def test_operator_and_csrf_protection(web):
     from django.contrib.auth import get_user_model
     from django.test import Client
+    web.logout()
     assert web.get("/files/new/").status_code == 302
     account = get_user_model().objects.create_user(username="reader")
     web.force_login(account)
-    assert web.post("/files/new/", {}).status_code == 403
+    assert web.post("/files/new/", {}).status_code == 200
     account.is_staff = True
     account.save()
     client = Client(enforce_csrf_checks=True)
@@ -347,3 +354,147 @@ def test_cbv_empty_list_policy(web, monkeypatch):
     assert web.get("/files/?q=missing-file-xyz").status_code == 200
     monkeypatch.setattr(FileListView, "allow_empty", False)
     assert web.get("/files/?q=missing-file-xyz").status_code == 404
+
+
+@pytest.fixture
+def members(web):
+    from django.contrib.auth import get_user_model
+    from library.models import User, Folder, File
+    accounts = []
+    for name in ("alice", "bob"):
+        account = get_user_model().objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="Original-very-secret-81",
+        )
+        owner = User.objects.create(name=name, account=account)
+        folder = Folder.objects.create(name=name + "-folder", owner=owner)
+        file = File.objects.create(name=name + ".txt", folder=folder, size=1)
+        accounts.append((account, folder, file))
+    return accounts
+
+
+def test_registration_and_profile(web):
+    from django.contrib.auth import get_user_model
+    from library.models import User
+    web.logout()
+    payload = {"username": "new-user", "email": "new@example.com",
+               "password1": "Independent-Password-83",
+               "password2": "Independent-Password-83"}
+    response = web.post("/register/", payload)
+    assert response.status_code == 302
+    assert response.url == "/registered/"
+    account = get_user_model().objects.get(username="new-user")
+    assert account.check_password(payload["password1"])
+    owner = User.objects.get(account=account)
+    assert owner.folders.count() == 1
+    assert not account.is_staff
+    assert web.post("/register/", payload).status_code == 200
+    response = web.post("/login/", {
+        "username": "new-user", "password": payload["password1"],
+    })
+    assert response.status_code == 302
+    assert web.post("/profile/edit/", {
+        "first_name": "Илья", "last_name": "Огарков",
+        "email": "changed@example.com", "is_staff": "true", "quota": 999,
+    }).status_code == 302
+    account.refresh_from_db()
+    owner.refresh_from_db()
+    assert not account.is_staff
+    assert account.first_name == "Илья"
+    assert owner.email == "changed@example.com"
+    assert owner.quota == 104857600
+    assert web.get("/logout/").status_code == 405
+    assert web.post("/logout/").status_code == 302
+    assert web.get("/profile/").status_code == 302
+
+
+@pytest.mark.parametrize("url", [
+    "/files/", "/files/1/", "/files/1/preview/", "/files/1/edit/",
+    "/folders/", "/folders/1/", "/trash/", "/profile/", "/profile/edit/",
+])
+def test_private_pages_require_login(web, url):
+    web.logout()
+    response = web.get(url)
+    assert response.status_code == 302
+    assert response.url.startswith("/login/?next=")
+
+
+def test_owner_isolation_and_forged_folder(web, members):
+    from library.models import File, Folder
+    alice, folder, own = members[0]
+    bob, other_folder, other = members[1]
+    web.force_login(alice)
+    response = web.get("/files/", {"owner": other_folder.owner_id})
+    assert other.name not in response.content.decode()
+    for suffix in ("", "edit/", "preview/"):
+        assert web.get(f"/files/{other.pk}/{suffix}").status_code == 404
+    for action in ("archive", "restore"):
+        assert web.post(f"/files/{other.pk}/{action}/").status_code == 404
+    assert web.get(f"/folders/{other_folder.pk}/").status_code == 404
+    assert web.get("/statistics/").status_code == 403
+    payload = {"name": "attempt.txt", "folder": other_folder.pk,
+               "size": 1, "uploaded_at": "2026-01-01"}
+    assert web.post("/files/new/", payload).status_code == 200
+    assert not File.objects.filter(name="attempt.txt").exists()
+    payload["folder"] = folder.pk
+    payload["owner"] = other_folder.owner_id
+    assert web.post("/files/new/", payload).status_code == 302
+    assert File.objects.get(name="attempt.txt").folder.owner.account == alice
+    assert web.post("/folders/new/", {
+        "name": "personal", "owner": other_folder.owner_id,
+    }).status_code == 302
+    assert Folder.objects.get(name="personal").owner.account == alice
+    assert web.post(f"/files/{own.pk}/archive/").status_code == 302
+    assert web.post(f"/files/{own.pk}/restore/").status_code == 302
+    assert web.get(f"/profile/{bob.pk}/edit/").status_code == 404
+
+
+def test_manager_group_and_revocation(web, members):
+    from django.contrib.auth.models import Group
+    from django.core.management import call_command
+    alice, folder, own = members[0]
+    other = members[1][2]
+    call_command("setup_roles", stdout=StringIO())
+    group = Group.objects.get(name="Менеджеры файлов")
+    alice.groups.add(group)
+    web.force_login(alice)
+    assert web.get(f"/files/{other.pk}/").status_code == 200
+    assert web.get(f"/files/{other.pk}/edit/").status_code == 200
+    assert web.post(f"/files/{other.pk}/archive/").status_code == 302
+    assert web.post(f"/files/{other.pk}/restore/").status_code == 302
+    alice.groups.remove(group)
+    assert web.get(f"/files/{other.pk}/").status_code == 404
+    assert web.post(f"/files/{other.pk}/archive/").status_code == 404
+
+
+def test_password_change_and_reset(web, members, tmp_path):
+    import re
+    from django.test import override_settings
+    account = members[0][0]
+    web.force_login(account)
+    assert web.post("/password_change/", {
+        "old_password": "Original-very-secret-81",
+        "new_password1": "Changed-secret-value-32",
+        "new_password2": "Changed-secret-value-32",
+    }).status_code == 302
+    assert web.get("/profile/").status_code == 200
+    web.logout()
+    with override_settings(EMAIL_FILE_PATH=tmp_path):
+        assert web.post("/password_reset/", {
+            "email": account.email,
+        }).status_code == 302
+    message = next(tmp_path.iterdir()).read_text()
+    path = re.search(r'http://testserver(/reset/[^\s]+)', message).group(1)
+    response = web.get(path)
+    assert response.status_code == 302
+    confirm = response.url
+    assert web.post(confirm, {
+        "new_password1": "Recovered-secret-value-94",
+        "new_password2": "Recovered-secret-value-94",
+    }).status_code == 302
+    account.refresh_from_db()
+    assert account.check_password("Recovered-secret-value-94")
+    assert "Ссылка недействительна" in web.get(path).content.decode()
+    assert web.post("/login/", {
+        "username": account.username, "password": "Recovered-secret-value-94",
+    }).status_code == 302

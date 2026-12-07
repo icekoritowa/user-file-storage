@@ -1,4 +1,6 @@
 from django.db.models import Q, Sum
+from django.contrib.auth.decorators import login_required
+from accounts.access import PrivateMixin, visible_files, visible_folders
 from django.views.generic import DetailView, ListView
 
 from storage_web.mixins import DataMixin
@@ -16,17 +18,23 @@ SORTS = {
 }
 
 
+@login_required
 @database_view
 def folders(request):
     return render(request, "library/folder_list.html", {
-        "folders": Folder.objects.select_related("owner").order_by("name"),
+        "folders": visible_folders(
+            request.user, Folder.objects.all(),
+        ).select_related(
+            "owner").order_by("name"),
     })
 
 
+@login_required
 @database_view
 def folder_detail(request, folder_id):
     folder = get_object_or_404(
-        Folder.objects.select_related("owner"), pk=folder_id,
+        visible_folders(request.user, Folder.objects.all()).select_related(
+            "owner"), pk=folder_id,
     )
     used = File.objects.filter(
         folder__owner=folder.owner, archived=False,
@@ -39,7 +47,7 @@ def folder_detail(request, folder_id):
     })
 
 
-class FileListView(DataMixin, ListView):
+class FileListView(PrivateMixin, DataMixin, ListView):
     model = File
     template_name = "library/file_list.html"
     context_object_name = "files"
@@ -49,7 +57,9 @@ class FileListView(DataMixin, ListView):
     http_method_names = ["get", "head"]
 
     def get_queryset(self):
-        records = File.objects.filter(archived=False).select_related(
+        records = visible_files(
+            self.request.user, File.objects.filter(archived=False),
+        ).select_related(
             "folder__owner",
         )
         params = self.request.GET
@@ -83,7 +93,9 @@ class FileListView(DataMixin, ListView):
         context.update(
             form=self.filter_form, query=query.urlencode(),
             filters=self.request.GET,
-            active_count=File.objects.filter(archived=False).count(),
+            active_count=visible_files(
+                self.request.user, File.objects.filter(archived=False),
+            ).count(),
         )
         if not self.filter_form.is_valid():
             context["error"] = "Проверьте фильтры и сортировку."
@@ -95,7 +107,7 @@ class FileListView(DataMixin, ListView):
         return super().render_to_response(context, **response_kwargs)
 
 
-class FileDetailView(DataMixin, DetailView):
+class FileDetailView(PrivateMixin, DataMixin, DetailView):
     model = File
     template_name = "library/file_detail.html"
     context_object_name = "file"
@@ -103,7 +115,19 @@ class FileDetailView(DataMixin, DetailView):
     title_page = "Карточка файла"
     http_method_names = ["get", "head"]
 
+    def get_context_data(self, **kwargs):
+        from accounts.access import permitted
+        context = super().get_context_data(**kwargs)
+        owned = self.object.folder.owner.account_id == self.request.user.pk
+        context.update(
+            can_edit=owned or permitted(self.request.user, "change_file"),
+            can_archive=owned or permitted(self.request.user, "archive_file"),
+        )
+        return context
+
     def get_queryset(self):
-        return File.objects.filter(archived=False).select_related(
+        return visible_files(
+            self.request.user, File.objects.filter(archived=False),
+        ).select_related(
             "folder__owner",
         )
